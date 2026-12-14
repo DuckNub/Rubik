@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Rubik 3D AR Pro — 60FPS Hand Occlusion</title>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --glass-bg: rgba(10, 15, 28, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --accent-cyan: #22d3ee;
+      --accent-amber: #fbbf24;
+      --accent-emerald: #34d399;
+      --accent-purple: #a78bfa;
+      --accent-rose: #fb7185;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #060913;
+      color: #f8fafc;
+      touch-action: none;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #studio-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: radial-gradient(circle at 50% 38%, #1e293b 0%, #0b1120 55%, #04070f 100%);
+      transition: opacity 0.25s ease;
+    }
+
+    #webcam {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      transform: scaleX(1);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      background: #000;
+    }
+
+    #webcam.active {
+      opacity: 1;
+    }
+
+    #webcam.mirrored {
+      transform: scaleX(-1);
+    }
+
+    #three-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: block;
+      touch-action: none;
+    }
+
+    /* HUD Layout optimized for portrait mobile */
+    .hud-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(10px, env(safe-area-inset-right))
+        max(12px, env(safe-area-inset-bottom))
+        max(10px, env(safe-area-inset-left));
+    }
+
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Top Status Bar */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .status-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 16px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent-cyan);
+      box-shadow: 0 0 8px var(--accent-cyan);
+      flex-shrink: 0;
+    }
+
+    .status-text-wrap {
+      min-width: 0;
+    }
+
+    #state-label {
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #hint-label {
+      font-size: 10px;
+      color: #cbd5e1;
+      line-height: 1.2;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .metrics-pill {
+      padding: 7px 12px;
+      border-radius: 16px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    #timer-display {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--accent-cyan);
+      line-height: 1.1;
+    }
+
+    .sub-metrics {
+      font-size: 10px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+
+    /* Center Banners */
+    .center-alerts {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    #oob-banner {
+      display: none;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fef08a;
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      background: rgba(120, 53, 15, 0.78);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+      animation: pulseAlert 1.2s infinite ease-in-out;
+    }
+
+    #oob-banner.visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    @keyframes pulseAlert {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+
+    #toast-box {
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      padding: 7px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      border: 1px solid rgba(34, 211, 238, 0.45);
+    }
+
+    #toast-box.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Bottom Thumb & Air-Touch Dock */
+    #hud-bottom-dock {
+      pointer-events: auto;
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 8px;
+      border-radius: 22px;
+      background: rgba(8, 12, 24, 0.56);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .history-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .history-label {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #94a3b8;
+      flex-shrink: 0;
+    }
+
+    #history-strip {
+      flex: 1;
+      overflow-x: auto;
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #e2e8f0;
+      scrollbar-width: none;
+    }
+
+    #history-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .move-chip {
+      display: inline-block;
+      padding: 1px 6px;
+      margin-right: 4px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .move-chip.wide {
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.22);
+    }
+
+    .move-chip.latest {
+      border: 1px solid rgba(34, 211, 238, 0.6);
+      color: #67e8f9;
+      background: rgba(6, 182, 212, 0.28);
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .ar-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(15, 23, 42, 0.8);
+      color: #f8fafc;
+      border-radius: 14px;
+      min-height: 46px;
+      padding: 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .ar-btn .btn-ico {
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .ar-btn:active {
+      transform: scale(0.93);
+    }
+
+    .ar-btn.ar-hover {
+      transform: scale(1.09);
+      border-color: var(--accent-cyan);
+      background: rgba(8, 145, 178, 0.45);
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
+      z-index: 2;
+    }
+
+    .ar-btn.btn-primary {
+      background: rgba(79, 70, 229, 0.45);
+      border-color: rgba(129, 140, 248, 0.55);
+    }
+
+    .ar-btn.btn-success {
+      background: rgba(16, 185, 129, 0.32);
+      border-color: rgba(52, 211, 153, 0.52);
+      color: #d1fae5;
+    }
+
+    .ar-btn.btn-warn {
+      background: rgba(217, 119, 6, 0.34);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fef3c7;
+    }
+
+    .ar-btn.btn-cyan {
+      background: rgba(6, 182, 212, 0.28);
+      border-color: rgba(34, 211, 238, 0.5);
+      color: #cffafe;
+    }
+
+    .ar-btn.btn-muted {
+      color: #94a3b8;
+      border-color: rgba(148, 163, 184, 0.24);
+    }
+
+    /* Virtual Air-Touch Hand Cursor with SVG Charge Ring */
+    #hand-cursor {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 48px;
+      height: 48px;
+      margin-left: -24px;
+      margin-top: -24px;
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0;
+      transform: translate3d(-100px, -100px, 0);
+      transition: opacity 0.15s ease;
+    }
+
+    #hand-cursor.visible {
+      opacity: 1;
+    }
+
+    #hand-cursor svg {
+      width: 48px;
+      height: 48px;
+      transform: rotate(-90deg);
+      filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.7));
+    }
+
+    #hand-cursor .ring-bg {
+      fill: rgba(15, 23, 42, 0.35);
+      stroke: rgba(255, 255, 255, 0.35);
+      stroke-width: 3;
+    }
+
+    #cursor-ring-progress {
+      fill: none;
+      stroke: #22d3ee;
+      stroke-width: 4;
+      stroke-linecap: round;
+      stroke-dasharray: 125.66;
+      stroke-dashoffset: 125.66;
+    }
+
+    #hand-cursor.pinching #cursor-ring-progress {
+      stroke: #fbbf24;
+    }
+
+    #hand-cursor .cursor-dot {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin-left: -4px;
+      margin-top: -4px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 8px #22d3ee;
+    }
+
+    #hand-cursor.pinching .cursor-dot {
+      background: #fbbf24;
+      transform: scale(1.35);
+    }
+
+    /* Launch Overlay */
+    #start-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(4, 7, 15, 0.8);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    #start-overlay.hidden {
+      display: none;
+    }
+
+    .start-card {
+      width: 100%;
+      max-width: 370px;
+      padding: 20px;
+      border-radius: 26px;
+      text-align: center;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #67e8f9;
+      background: rgba(6, 182, 212, 0.18);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      margin-bottom: 10px;
+    }
+
+    .start-card h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: -0.3px;
+    }
+
+    .guide-list {
+      margin: 0 0 16px;
+      padding: 12px 14px;
+      list-style: none;
+      text-align: left;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      border-radius: 16px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .guide-list li + li {
+      margin-top: 6px;
+    }
+
+    .start-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .btn-launch {
+      width: 100%;
+      min-height: 48px;
+      border-radius: 16px;
+      border: none;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      color: #fff;
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      box-shadow: 0 8px 20px rgba(6, 182, 212, 0.32);
+    }
+
+    .btn-launch-alt {
+      width: 100%;
+      min-height: 44px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    #start-error {
+      display: none;
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      color: #fecdd3;
+      background: rgba(136, 19, 55, 0.65);
+      border: 1px solid rgba(251, 113, 133, 0.45);
+    }
+
+    #start-error.visible {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="studio-bg"></div>
+  <video id="webcam" autoplay playsinline muted></video>
+  <canvas id="three-canvas"></canvas>
+
+  <!-- Virtual Air-Touch Hand Cursor -->
+  <div id="hand-cursor" aria-hidden="true">
+    <svg viewBox="0 0 48 48">
+      <circle class="ring-bg" cx="24" cy="24" r="20"></circle>
+      <circle id="cursor-ring-progress" cx="24" cy="24" r="20"></circle>
+    </svg>
+    <div class="cursor-dot"></div>
+  </div>
+
+  <!-- Start Modal -->
+  <div id="start-overlay">
+    <div class="glass start-card">
+      <div class="badge">AR 60FPS • GAN / MOYU • XUYÊN NGÓN TAY 3D</div>
+      <h1>Rubik 3D AR Siêu Mượt</h1>
+      <ul class="guide-list">
+        <li><strong style="color:#67e8f9;">• Chụm vào ô màu &amp; gạt:</strong> Vặn trực tiếp 1 tầng hoặc 2 tầng (<code>r, u, f</code>).</li>
+        <li><strong style="color:#fcd34d;">• Nắm tay xoay 360° &amp; Quăng:</strong> Cầm cục Rubik xoay mọi góc, vung tay xòe ra để ném bay nảy trên bàn.</li>
+        <li><strong style="color:#6ee7b7;">• Bấm nút trên không:</strong> Đưa ngón trỏ vào hàng nút bên dưới chờ vòng đầy 0.6s hoặc chụm để bấm.</li>
+      </ul>
+      <div class="start-actions">
+        <button id="btn-start-ar" class="btn-launch">📷 Bắt đầu với Camera sau AR</button>
+        <button id="btn-start-studio" class="btn-launch-alt">🌌 Chạy Nền tối Studio (Cảm ứng)</button>
+      </div>
+      <div id="start-error"></div>
+    </div>
+  </div>
+
+  <!-- Main Portrait HUD -->
+  <div class="hud-layer">
+    <!-- Top Compact Telemetry -->
+    <div class="top-bar">
+      <div class="glass status-pill">
+        <span id="status-dot" class="status-dot"></span>
+        <div class="status-text-wrap">
+          <div id="state-label">IDLE • Trên bàn</div>
+          <div id="hint-label">Chụm vào ô màu để vặn hoặc nắm tay cầm</div>
+        </div>
+      </div>
+      <div class="glass metrics-pill">
+        <div id="timer-display">00:00.0</div>
+        <div class="sub-metrics"><span id="move-count">0</span> bước • <span id="fps-display">60</span>fps</div>
+      </div>
+    </div>
+
+    <!-- Center Non-Blocking Alerts -->
+    <div class="center-alerts">
+      <div id="oob-banner">🚀 Rubik bay xa rồi! Bấm <strong>Triệu hồi</strong> để hút về</div>
+      <div id="toast-box" class="glass"><span id="toast-text"></span></div>
+    </div>
+
+    <!-- Bottom Thumb & Air-Touch Control Dock -->
+    <div id="hud-bottom-dock">
+      <div class="history-bar">
+        <span class="history-label">Bước</span>
+        <div id="history-strip">
+          <span style="color:#64748b;font-style:italic;font-size:11px;">Chưa có bước xoay nào</span>
+        </div>
+      </div>
+
+      <!-- Row 1: AR & Cube Setup -->
+      <div class="btn-grid">
+        <button id="btn-recall" class="ar-btn btn-warn" type="button">
+          <span class="btn-ico">🧲</span>
+          <span>Triệu hồi</span>
+        </button>
+        <button id="btn-cube-type" class="ar-btn btn-cyan" type="button">
+          <span class="btn-ico">🧊</span>
+          <span id="label-cube-type">3x3 GAN</span>
+        </button>
+        <button id="btn-layer-mode" class="ar-btn btn-cyan" type="button">
+          <span class="btn-ico">🥞</span>
+          <span id="label-layer-mode">1 Tầng</span>
+        </button>
+        <button id="btn-occlusion" class="ar-btn btn-success" type="button">
+          <span class="btn-ico">🖐️</span>
+          <span id="label-occlusion">Xuyên tay: BẬT</span>
+        </button>
+      </div>
+
+      <!-- Row 2: Actions & Camera -->
+      <div class="btn-grid">
+        <button id="btn-scramble" class="ar-btn btn-primary" type="button">
+          <span class="btn-ico">🎲</span>
+          <span>Xáo trộn</span>
+        </button>
+        <button id="btn-solve" class="ar-btn btn-success" type="button">
+          <span class="btn-ico">✨</span>
+          <span>Tự giải</span>
+        </button>
+        <button id="btn-cam" class="ar-btn" type="button">
+          <span class="btn-ico">📷</span>
+          <span id="label-cam">Cam Sau</span>
+        </button>
+        <button id="btn-hand-mode" class="ar-btn" type="button">
+          <span class="btn-ico">✋</span>
+          <span id="label-hand-mode">1 Tay</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
